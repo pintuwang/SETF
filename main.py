@@ -1,4 +1,6 @@
 import json
+import os
+import time
 
 import pandas as pd
 import yfinance as yf
@@ -17,40 +19,64 @@ ETFS = {
 COLORS = {'XUS': '#1f77b4', 'EUS': '#ff7f0e', 'XND': '#2ca02c', 'XWR': '#d62728'}
 
 
+CACHE_FILE = os.path.join('data', 'prices.json')
+
+
+def _load_cache():
+    try:
+        with open(CACHE_FILE, encoding='utf-8') as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+def _fetch_one(ticker, tries=4):
+    """Fetch one ticker's daily closes; drop zero-volume (non-trading) rows."""
+    for attempt in range(1, tries + 1):
+        try:
+            h = yf.Ticker(ticker).history(start=LISTING_DATE, auto_adjust=False)
+            if not h.empty:
+                h = h[h['Volume'].fillna(0) > 0]['Close'].dropna()
+                h.index = h.index.tz_localize(None) if h.index.tz is not None else h.index
+                return {str(d.date()): round(float(v), 6)
+                        for d, v in h.items() if str(d.date()) >= LISTING_DATE}
+            print(f"  [{ticker}] empty response (attempt {attempt})")
+        except Exception as e:  # network / Yahoo hiccup
+            print(f"  [{ticker}] error {e!r} (attempt {attempt})")
+        time.sleep(5 * attempt)
+    return {}
+
+
 def fetch_prices():
-    tickers = [e['ticker'] for e in ETFS.values()]
-    print(f"Fetching {len(tickers)} tickers from {LISTING_DATE}...")
-    raw = yf.download(tickers, start=LISTING_DATE, auto_adjust=False, progress=False)
+    """Merge freshly fetched prices into the stored history.
 
-    # Accumulating funds: Close == Adj Close. Use Close (Yahoo's pre-listing
-    # adjusted rows are unreliable). Drop zero-volume rows (non-trading stubs).
-    close = raw['Close'] if isinstance(raw.columns, pd.MultiIndex) else raw
-    volume = raw['Volume'] if isinstance(raw.columns, pd.MultiIndex) else None
-
+    Yahoo sometimes returns partial or empty data. Prices already stored are
+    never discarded, so one bad fetch cannot wipe an ETF's history.
+    """
+    cache = _load_cache()
     etfs = {}
     for code, meta in ETFS.items():
         t = meta['ticker']
-        if t not in close.columns:
-            print(f"  [!] {t} -- no data, skipped")
-            continue
-        s = close[t]
-        if volume is not None and t in volume.columns:
-            s = s[volume[t].fillna(0) > 0]
-        s = s.dropna()
-        s = s[s.index >= LISTING_DATE]
-        if s.empty:
-            print(f"  [!] {t} -- empty series, skipped")
-            continue
+        fresh = _fetch_one(t)
+        stored = cache.get(code, {})
+        merged = {**stored, **fresh}
+        if not merged:
+            raise RuntimeError(f"{t}: no data fetched and none stored -- aborting.")
+        added = len(set(fresh) - set(stored))
+        print(f"  {code}: fetched {len(fresh)}, stored {len(stored)}, new {added}")
         etfs[code] = {
             'name': meta['name'],
             'ticker': t,
             'color': COLORS[code],
-            'prices': {str(d.date()): round(float(v), 6) for d, v in s.items()},
+            'prices': dict(sorted(merged.items())),
         }
-        first = s.index[0].date()
-        print(f"  {code}: {len(s)} days, {first} {s.iloc[0]:.3f} -> "
-              f"{s.index[-1].date()} {s.iloc[-1]:.3f} "
-              f"({(s.iloc[-1] / s.iloc[0] - 1) * 100:+.2f}%)")
+        ds = sorted(merged)
+        print(f"      {ds[0]} {merged[ds[0]]:.3f} -> {ds[-1]} {merged[ds[-1]]:.3f} "
+              f"({(merged[ds[-1]] / merged[ds[0]] - 1) * 100:+.2f}%)")
+
+    os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
+    with open(CACHE_FILE, 'w', encoding='utf-8') as f:
+        json.dump({c: e['prices'] for c, e in etfs.items()}, f, indent=1, sort_keys=True)
     return etfs
 
 
