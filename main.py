@@ -96,9 +96,10 @@ def fetch_history():
     failed fetch never publishes a partial optimiser.
     """
     fx = _history(FX_TICKER, HISTORY_START, auto_adjust=True)
-    series = {}
+    series, daily = {}, {}
     if not fx.empty:
         fx_m = fx['Close'].resample('ME').last()
+        fx_d = fx['Close']
         for code, meta in ETFS.items():
             h = _history(meta['proxy'], HISTORY_START, auto_adjust=True)  # dividends reinvested
             if h.empty:
@@ -106,10 +107,12 @@ def fetch_history():
             usd_m = h['Close'].resample('ME').last()
             sgd = (usd_m * fx_m).dropna()
             series[code] = sgd
+            # Daily SGD level: US close x USD/SGD (last FX quote on/before that day).
+            daily[code] = h['Close'] * fx_d.reindex(h.index, method='ffill')
 
     if len(series) != len(ETFS):
         stored = _load_json(HISTORY_FILE)
-        if not stored:
+        if not stored or 'daily' not in stored:
             raise RuntimeError("Proxy history unavailable and nothing stored -- aborting.")
         print("  [!] proxy fetch incomplete -- using stored history")
         return stored
@@ -119,12 +122,16 @@ def fetch_history():
     today = pd.Timestamp.today().normalize()
     if df.index[-1] >= today:
         df = df.iloc[:-1]
+    dd = pd.DataFrame(daily).dropna()
     hist = {
+        'daily_dates': [str(d.date()) for d in dd.index],
+        'daily': {c: [round(float(v), 4) for v in dd[c]] for c in ETFS},
         'dates': [str(d.date()) for d in df.index],
         'levels': {c: [round(float(v), 6) for v in df[c]] for c in ETFS},
         'proxies': {c: ETFS[c]['proxy'] for c in ETFS},
         'index': {c: ETFS[c]['index'] for c in ETFS},
     }
+    print(f"  daily: {len(dd)} days, {hist['daily_dates'][0]} to {hist['daily_dates'][-1]}")
     print(f"  proxies: {len(df)} month-ends, {hist['dates'][0]} to {hist['dates'][-1]}")
     _save_json(HISTORY_FILE, hist)
     return hist
@@ -264,6 +271,25 @@ def _build_html(etfs, dates, hist, plotly_js):
 
 <h3>Efficient frontier (every 5%-step mix of the four)</h3>
 <div id="frontier" class="chart"></div>
+
+<h3>Strategy backtest: buy the biggest monthly loser (monthly S$ investing)</h3>
+<div class="controls">
+  <div class="ctrl-group">
+    <span class="ctrl-label">Amount per month (S$):</span>
+    <input type="number" id="dca-amt" min="100" step="100" value="1000" style="width:80px">
+  </div>
+  <div class="ctrl-group">
+    <span class="ctrl-label">Rank funds by:</span>
+    <select id="dca-rank">
+      <option value="1" selected>Return over the past month</option>
+      <option value="3">Return over the past 3 months</option>
+    </select>
+  </div>
+  <span class="ref-note">Each month, on the last trading day on or before the 15th, the whole amount buys the one fund with the worst return since the previous buy date. Compared against investing the same amount on the same dates into fixed mixes. Period follows the Lookback above. No fees, no FX spread, no tax.</span>
+</div>
+<div class="tbl-wrap"><table id="dca"></table></div>
+<div id="dca-chart" class="chart"></div>
+<div class="tbl-wrap"><table id="dca-picks"></table></div>
 
 <h3>Correlation of monthly returns</h3>
 <div class="tbl-wrap"><table id="corr"></table></div>
@@ -502,6 +528,95 @@ function renderLongRun() {{
       `<td>${{(OPT.C[i][j] / Math.sqrt(OPT.C[i][i] * OPT.C[j][j])).toFixed(2)}}</td>`).join('') + '</tr>';
   }});
   document.getElementById('corr').innerHTML = ch;
+  renderDca(dates[0], rf);
+}}
+
+
+// ── Strategy backtest (daily proxy data) ─────────────────────────────────────
+function buyDates(startDate) {{
+  // Last trading day on/before the 15th of each month, from startDate onwards.
+  const D = HIST.daily_dates, out = [];
+  let lastIdx = null, lastKey = null;
+  for (let i = 0; i < D.length; i++) {{
+    const d = D[i], key = d.slice(0, 7), day = +d.slice(8, 10);
+    if (key !== lastKey) {{ if (lastIdx !== null) out.push(lastIdx); lastIdx = null; lastKey = key; }}
+    if (day <= 15) lastIdx = i;
+  }}
+  if (lastIdx !== null && +D[D.length - 1].slice(8, 10) >= 15) out.push(lastIdx);
+  return out.filter(i => D[i] >= startDate);
+}}
+function xirr(flows) {{
+  // flows: [{{t: Date, v: number}}] (negative = invest). Bisection on annual rate.
+  const t0 = flows[0].t;
+  const npv = r => flows.reduce((s, f) => s + f.v / Math.pow(1 + r, (f.t - t0) / 31557600000), 0);
+  let lo = -0.99, hi = 2;
+  if (npv(lo) * npv(hi) > 0) return NaN;
+  for (let k = 0; k < 200; k++) {{ const m = (lo + hi) / 2; (npv(lo) * npv(m) <= 0) ? hi = m : lo = m; }}
+  return (lo + hi) / 2;
+}}
+function simulate(idx, rankGap, chooser) {{
+  const D = HIST.daily_dates, P = ORDER.map(c => HIST.daily[c]);
+  const amt = parseFloat(document.getElementById('dca-amt').value) || 1000;
+  const units = ORDER.map(() => 0), flows = [], curve = [], picks = [];
+  let invested = 0;
+  for (let k = rankGap; k < idx.length; k++) {{
+    const i = idx[k], prev = idx[k - rankGap];
+    const r = ORDER.map((_, j) => P[j][i] / P[j][prev] - 1);
+    const w = chooser(r);
+    w.forEach((x, j) => units[j] += amt * x / P[j][i]);
+    invested += amt;
+    flows.push({{ t: new Date(D[i]), v: -amt }});
+    const val = units.reduce((s, u, j) => s + u * P[j][i], 0);
+    curve.push([D[i], val, invested]);
+    picks.push({{ d: D[i], r, w }});
+  }}
+  const L = D.length - 1;
+  const final = units.reduce((s, u, j) => s + u * P[j][L], 0);
+  curve.push([D[L], final, invested]);
+  flows.push({{ t: new Date(D[L]), v: final }});
+  return {{ invested, final, irr: xirr(flows), curve, picks, units }};
+}}
+function renderDca(startDate, rf) {{
+  const rankGap = parseInt(document.getElementById('dca-rank').value);
+  const idx = buyDates(startDate);
+  const oneHot = j => ORDER.map((_, k) => +(k === j));
+  const argmin = r => r.indexOf(Math.min(...r));
+  const argmax = r => r.indexOf(Math.max(...r));
+  const strategies = [
+    {{ name: 'Buy biggest loser (your strategy)', color: '#000', f: r => oneHot(argmin(r)) }},
+    {{ name: 'Max Sharpe mix ' + wLabel(OPT.maxsharpe.w), color: '#6f42c1', f: () => OPT.maxsharpe.w }},
+    {{ name: 'Equal weight', color: '#6c757d', f: () => ORDER.map(() => 1 / ORDER.length) }},
+    {{ name: 'Min Variance mix ' + wLabel(OPT.minvar.w), color: '#20c997', f: () => OPT.minvar.w }},
+    {{ name: 'Buy biggest winner (opposite)', color: '#fd7e14', f: r => oneHot(argmax(r)) }},
+    ...ORDER.map((c, j) => ({{ name: `100% ${{c}}`, color: ETFS[c].color, f: () => oneHot(j), thin: true }})),
+  ];
+  const res = strategies.map(s => ({{ ...s, ...simulate(idx, rankGap, s.f) }}));
+  const base = res[1];
+  let h = `<tr><th>Strategy (${{res[0].picks.length}} monthly buys, ${{res[0].picks[0].d}} to ${{res[0].curve[res[0].curve.length - 1][0]}})</th><th>Invested</th><th>Final value</th><th>Profit</th><th>Annual return (IRR)</th><th>vs Max Sharpe</th></tr>`;
+  for (const s of res) {{
+    const diff = s.final / base.final - 1;
+    h += `<tr><td style="text-align:left"><b style="color:${{s.color}}">&#9632;</b> ${{s.name}}</td><td>S$${{Math.round(s.invested).toLocaleString()}}</td>` +
+         `<td><b>S$${{Math.round(s.final).toLocaleString()}}</b></td><td>S$${{Math.round(s.final - s.invested).toLocaleString()}}</td>` +
+         `<td>${{pc(s.irr, 2)}}</td>${{s === base ? '<td>&ndash;</td>' : pctCell(diff * 100)}}</tr>`;
+  }}
+  document.getElementById('dca').innerHTML = h;
+
+  const tr = res.map(s => ({{ type: 'scatter', mode: 'lines', name: s.name, x: s.curve.map(c => c[0]), y: s.curve.map(c => c[1]),
+    line: {{ color: s.color, width: s.thin ? 1 : (s.color === '#000' ? 3 : 2), dash: s.thin ? 'dot' : 'solid' }},
+    hovertemplate: 'S$%{{y:,.0f}}<extra></extra>' }}));
+  tr.push({{ type: 'scatter', mode: 'lines', name: 'Amount invested', x: res[0].curve.map(c => c[0]), y: res[0].curve.map(c => c[2]),
+    line: {{ color: '#adb5bd', width: 1.5, dash: 'dash' }}, hovertemplate: 'S$%{{y:,.0f}}<extra></extra>' }});
+  Plotly.react('dca-chart', tr, {{ height: 520, template: 'plotly_white', hovermode: 'x unified',
+    yaxis: {{ title: 'Portfolio value (S$)', tickprefix: 'S$' }}, legend: {{ orientation: 'h', y: -0.15 }}, margin: {{ t: 20 }} }}, cfg);
+
+  const counts = ORDER.map((_, j) => res[0].picks.filter(p => p.w[j] === 1).length);
+  const finalShare = ORDER.map((c, j) => res[0].units[j] * HIST.daily[c][HIST.daily[c].length - 1] / res[0].final);
+  let ph = '<tr><th>Your strategy</th>' + ORDER.map(c => `<th>${{c}}</th>`).join('') + '</tr>';
+  ph += '<tr><td>Months bought</td>' + counts.map(n => `<td>${{n}} (${{pc(n / res[0].picks.length, 0)}})</td>`).join('') + '</tr>';
+  ph += '<tr><td>Share of final value</td>' + finalShare.map(x => `<td>${{pc(x, 0)}}</td>`).join('') + '</tr>';
+  const lastPick = res[0].picks[res[0].picks.length - 1];
+  ph += `<tr><td>Last buy ${{lastPick.d}}</td>` + ORDER.map((c, j) => `<td>${{lastPick.w[j] ? '<b>BUY</b> ' : ''}}${{pc(lastPick.r[j], 1)}}</td>`).join('') + '</tr>';
+  document.getElementById('dca-picks').innerHTML = ph;
 }}
 
 function update() {{ renderListing(); renderLongRun(); }}
@@ -510,6 +625,8 @@ document.getElementById('ref-input').addEventListener('change', function () {{ r
 ORDER.forEach(c => document.getElementById('w-' + c).addEventListener('input', update));
 document.getElementById('lookback').addEventListener('change', renderLongRun);
 document.getElementById('rf').addEventListener('input', renderLongRun);
+document.getElementById('dca-amt').addEventListener('input', renderLongRun);
+document.getElementById('dca-rank').addEventListener('change', renderLongRun);
 render('{first}');
 renderLongRun();
 </script>
