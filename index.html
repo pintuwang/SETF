@@ -8,22 +8,31 @@
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body { font-family: 'Segoe UI', Arial, sans-serif; background: #f4f6f8; padding: 16px; color: #212529; }
     h1 { font-size: 1.2rem; margin-bottom: 4px; font-weight: 600; }
-    .sub { font-size: 0.8rem; color: #6c757d; margin-bottom: 12px; }
+    h2 { font-size: 1.05rem; margin: 28px 0 4px; font-weight: 600; max-width: 1200px; border-top: 2px solid #dee2e6; padding-top: 16px; }
+    h3 { font-size: 0.92rem; margin: 16px 0 6px; font-weight: 600; }
+    .sub { font-size: 0.8rem; color: #6c757d; margin-bottom: 12px; max-width: 1200px; }
     .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; background: #fff;
       border: 1px solid #dee2e6; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; max-width: 1200px; }
-    .ctrl-group { display: flex; align-items: center; gap: 8px; }
+    .ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
     .ctrl-label { font-size: 0.8rem; font-weight: 600; color: #495057; white-space: nowrap; }
-    input[type=date] { padding: 5px 10px; border: 1px solid #ced4da; border-radius: 5px; font-size: 0.87rem; }
+    input[type=date], select { padding: 5px 10px; border: 1px solid #ced4da; border-radius: 5px; font-size: 0.87rem; }
+    input[type=number] { width: 62px; padding: 4px 6px; border: 1px solid #ced4da; border-radius: 5px; font-size: 0.87rem; }
+    .w { font-size: 0.85rem; white-space: nowrap; }
     .ref-note { font-size: 0.74rem; color: #6c757d; font-style: italic; }
     .etf-btn { padding: 5px 12px; border: 1px solid var(--c); border-radius: 5px; background: #fff;
       color: var(--c); font-size: 0.82rem; font-weight: 600; cursor: pointer; }
     .etf-btn.active { background: var(--c); color: #fff; }
-    #chart { max-width: 1200px; }
-    table { border-collapse: collapse; background: #fff; font-size: 0.85rem; margin-top: 12px; max-width: 1200px; }
-    th, td { border: 1px solid #dee2e6; padding: 6px 12px; text-align: right; }
-    th:first-child, td:first-child, td:nth-child(2) { text-align: left; }
+    .preset { padding: 5px 10px; border: 1px solid #6c757d; border-radius: 5px; background: #fff; font-size: 0.8rem; cursor: pointer; }
+    .preset:hover { background: #e9ecef; }
+    .chart { max-width: 1200px; }
+    .tbl-wrap { overflow-x: auto; max-width: 1200px; }
+    table { border-collapse: collapse; background: #fff; font-size: 0.85rem; margin-top: 8px; }
+    th, td { border: 1px solid #dee2e6; padding: 6px 10px; text-align: right; white-space: nowrap; }
+    th:first-child, td:first-child { text-align: left; }
     th { background: #f8f9fa; }
     .pos { color: #198754; } .neg { color: #dc3545; }
+    .warn { background: #fff3cd; border: 1px solid #ffe69c; border-radius: 6px; padding: 8px 12px; font-size: 0.8rem; max-width: 1200px; margin: 8px 0; }
+    #wsum { font-size: 0.8rem; font-weight: 600; }
   </style>
 </head>
 <body>
@@ -43,11 +52,64 @@
     <button id="btn-EUS" class="etf-btn active" style="--c:#ff7f0e" onclick="toggleEtf('EUS')">EUS</button>
     <button id="btn-XND" class="etf-btn active" style="--c:#2ca02c" onclick="toggleEtf('XND')">XND</button>
     <button id="btn-XWR" class="etf-btn active" style="--c:#d62728" onclick="toggleEtf('XWR')">XWR</button>
+    <button id="btn-PF" class="etf-btn active" style="--c:#000" onclick="toggleEtf('PF')">Portfolio</button>
   </div>
 </div>
 
-<div id="chart"></div>
-<table id="summary"></table>
+<div class="controls">
+  <div class="ctrl-group">
+    <span class="ctrl-label">Portfolio weights:</span>
+      <label class="w"><b style="color:#1f77b4">XUS</b> <input type="number" id="w-XUS" min="0" max="100" step="5" value="25">%</label>
+      <label class="w"><b style="color:#ff7f0e">EUS</b> <input type="number" id="w-EUS" min="0" max="100" step="5" value="25">%</label>
+      <label class="w"><b style="color:#2ca02c">XND</b> <input type="number" id="w-XND" min="0" max="100" step="5" value="25">%</label>
+      <label class="w"><b style="color:#d62728">XWR</b> <input type="number" id="w-XWR" min="0" max="100" step="5" value="25">%</label>
+    <span id="wsum"></span>
+  </div>
+  <div class="ctrl-group">
+    <span class="ctrl-label">Presets:</span>
+    <button class="preset" onclick="setPreset('eq')">Equal</button>
+    <button class="preset" onclick="setPreset('maxsharpe')">Max Sharpe</button>
+    <button class="preset" onclick="setPreset('minvar')">Min Variance</button>
+  </div>
+  <span class="ref-note">Weights are normalised to 100%. Since-listing portfolio = buy-and-hold from the base date. Max Sharpe / Min Variance come from the long-run section below.</span>
+</div>
+
+<div id="chart" class="chart"></div>
+<div class="tbl-wrap"><table id="summary"></table></div>
+
+<h2>Long-run portfolio analysis (SGD, monthly, total return)</h2>
+<div class="sub">The SGX ETFs are too new to optimise on, so this uses long-history US-listed ETFs tracking the same indices, with dividends reinvested, converted to SGD at Yahoo's USD/SGD month-end rate: XUS &rarr; SPY (S&P 500), EUS &rarr; RSP (S&P 500 Equal Weight), XND &rarr; QQQ (Nasdaq-100), XWR &rarr; URTH (MSCI World). Data 2012-01-31 to 2026-11-30.</div>
+
+<div class="controls">
+  <div class="ctrl-group">
+    <span class="ctrl-label">Lookback:</span>
+    <select id="lookback">
+      <option value="36">3 years</option>
+      <option value="60">5 years</option>
+      <option value="120">10 years</option>
+      <option value="0" selected>All</option>
+    </select>
+  </div>
+  <div class="ctrl-group">
+    <span class="ctrl-label">Risk-free rate (SGD, % p.a.):</span>
+    <input type="number" id="rf" min="0" max="10" step="0.1" value="2.0">
+  </div>
+  <span class="ref-note">Optimiser: long-only, 5% steps, monthly rebalanced. Sharpe = (annualised return &minus; risk-free) / annualised volatility.</span>
+</div>
+
+<div class="warn"><b>Read with care.</b> Optimal weights are fitted to the past. Max-Sharpe weights in particular swing a lot with the lookback window and often do no better than equal weights out of sample. Proxy returns assume dividends reinvested with no withholding tax; the Irish UCITS funds lose 15% of US dividends inside the fund (roughly 0.2% a year), and fees differ, so treat this as an approximation of the SGX funds. Changing lookback shows how unstable the "optimal" mix is.</div>
+
+<h3>Statistics</h3>
+<div class="tbl-wrap"><table id="stats"></table></div>
+
+<h3>Growth of S$1 (log scale)</h3>
+<div id="growth" class="chart"></div>
+
+<h3>Efficient frontier (every 5%-step mix of the four)</h3>
+<div id="frontier" class="chart"></div>
+
+<h3>Correlation of monthly returns</h3>
+<div class="tbl-wrap"><table id="corr"></table></div>
 
 <script>/**
 * plotly.js v4.1.1
@@ -3672,24 +3734,56 @@ return Plotly;
 <script>
 const ETFS = {"XUS":{"name":"Xtrackers S&P 500","ticker":"XUS.SI","color":"#1f77b4","prices":{"2026-10-13":19.67,"2026-10-14":19.77,"2026-10-15":19.52,"2026-10-16":19.57,"2026-10-19":19.32,"2026-10-20":19.120001,"2026-10-21":19.18,"2026-10-22":19.049999,"2026-10-23":19.049999,"2026-10-26":19.030001,"2026-10-27":19.120001,"2026-10-28":19.280001,"2026-10-29":19.25,"2026-10-30":19.02,"2026-11-02":18.92,"2026-11-03":18.76,"2026-11-04":18.879999,"2026-11-05":19.08,"2026-11-06":18.389999,"2026-11-10":18.780001,"2026-11-11":18.9,"2026-11-12":18.959999,"2026-11-13":18.98,"2026-11-16":18.91,"2026-11-17":18.52,"2026-11-18":18.530001,"2026-11-19":18.59,"2026-11-20":17.959999,"2026-11-24":18.15,"2026-11-25":17.98,"2026-11-26":18.15,"2026-11-27":18.4,"2026-11-30":18.450001,"2026-12-01":18.51,"2026-12-02":18.620001,"2026-12-03":18.610001}},"EUS":{"name":"Xtrackers S&P 500 Equal Weight","ticker":"EUS.SI","color":"#ff7f0e","prices":{"2026-10-13":154.199997,"2026-10-14":154.25,"2026-10-15":153.990005,"2026-10-16":155.320007,"2026-10-19":154.100006,"2026-10-20":153.889999,"2026-10-21":154.75,"2026-10-22":153.889999,"2026-10-23":156.160004,"2026-10-26":155.399994,"2026-10-27":156.139999,"2026-10-28":155.929993,"2026-10-29":156.699997,"2026-10-30":157.300003,"2026-11-02":156.860001,"2026-11-03":157.139999,"2026-11-04":157.839996,"2026-11-05":161.259995,"2026-11-06":155.0,"2026-11-10":158.580002,"2026-11-11":158.940002,"2026-11-12":160.710007,"2026-11-13":159.539993,"2026-11-16":159.649994,"2026-11-17":157.600006,"2026-11-18":155.699997,"2026-11-19":156.429993,"2026-11-20":153.279999,"2026-11-24":154.199997,"2026-11-25":154.800003,"2026-11-26":156.360001,"2026-11-27":157.100006,"2026-11-30":158.5,"2026-12-01":157.970001,"2026-12-02":158.610001,"2026-12-03":159.0}},"XND":{"name":"Xtrackers Nasdaq-100","ticker":"XND.SI","color":"#2ca02c","prices":{"2026-10-13":91.0,"2026-10-14":91.690002,"2026-10-15":89.870003,"2026-10-16":90.110001,"2026-10-19":88.379997,"2026-10-20":87.550003,"2026-10-21":88.0,"2026-10-22":86.800003,"2026-10-23":86.379997,"2026-10-26":86.370003,"2026-10-27":87.120003,"2026-10-28":88.790001,"2026-10-29":87.940002,"2026-10-30":85.599998,"2026-11-02":84.93,"2026-11-03":83.440002,"2026-11-04":83.93,"2026-11-05":83.690002,"2026-11-06":80.25,"2026-11-10":82.650002,"2026-11-11":83.93,"2026-11-12":83.970001,"2026-11-13":84.309998,"2026-11-16":83.040001,"2026-11-17":81.120003,"2026-11-18":81.690002,"2026-11-19":82.910004,"2026-11-20":79.0,"2026-11-24":80.0,"2026-11-25":77.449997,"2026-11-26":78.639999,"2026-11-27":80.400002,"2026-11-30":81.050003,"2026-12-01":81.449997,"2026-12-02":82.129997,"2026-12-03":82.309998}},"XWR":{"name":"Xtrackers MSCI World","ticker":"XWR.SI","color":"#d62728","prices":{"2026-10-13":209.0,"2026-10-14":210.460007,"2026-10-15":208.970001,"2026-10-16":210.5,"2026-10-19":206.399994,"2026-10-20":205.580002,"2026-10-21":205.899994,"2026-10-22":204.589996,"2026-10-23":204.279999,"2026-10-26":204.789993,"2026-10-27":205.419998,"2026-10-28":206.679993,"2026-10-29":206.309998,"2026-10-30":204.529999,"2026-11-02":203.179993,"2026-11-03":201.710007,"2026-11-04":203.550003,"2026-11-05":205.5,"2026-11-06":198.020004,"2026-11-10":202.869995,"2026-11-11":203.690002,"2026-11-12":204.399994,"2026-11-13":204.550003,"2026-11-16":203.460007,"2026-11-17":199.929993,"2026-11-18":199.449997,"2026-11-19":199.5,"2026-11-20":193.5,"2026-11-24":195.380005,"2026-11-25":194.139999,"2026-11-26":195.479996,"2026-11-27":197.929993,"2026-11-30":198.619995,"2026-12-01":199.580002,"2026-12-02":200.690002,"2026-12-03":201.050003}}};
 const TRADING_DATES = ["2026-10-13","2026-10-14","2026-10-15","2026-10-16","2026-10-19","2026-10-20","2026-10-21","2026-10-22","2026-10-23","2026-10-26","2026-10-27","2026-10-28","2026-10-29","2026-10-30","2026-11-02","2026-11-03","2026-11-04","2026-11-05","2026-11-06","2026-11-10","2026-11-11","2026-11-12","2026-11-13","2026-11-16","2026-11-17","2026-11-18","2026-11-19","2026-11-20","2026-11-24","2026-11-25","2026-11-26","2026-11-27","2026-11-30","2026-12-01","2026-12-02","2026-12-03"];
+const HIST = {"dates":["2012-01-31","2012-02-29","2012-03-31","2012-04-30","2012-05-31","2012-06-30","2012-07-31","2012-08-31","2012-09-30","2012-10-31","2012-11-30","2012-12-31","2013-01-31","2013-02-28","2013-03-31","2013-04-30","2013-05-31","2013-06-30","2013-07-31","2013-08-31","2013-09-30","2013-10-31","2013-11-30","2013-12-31","2014-01-31","2014-02-28","2014-03-31","2014-04-30","2014-05-31","2014-06-30","2014-07-31","2014-08-31","2014-09-30","2014-10-31","2014-11-30","2014-12-31","2015-01-31","2015-02-28","2015-03-31","2015-04-30","2015-05-31","2015-06-30","2015-07-31","2015-08-31","2015-09-30","2015-10-31","2015-11-30","2015-12-31","2016-01-31","2016-02-29","2016-03-31","2016-04-30","2016-05-31","2016-06-30","2016-07-31","2016-08-31","2016-09-30","2016-10-31","2016-11-30","2016-12-31","2017-01-31","2017-02-28","2017-03-31","2017-04-30","2017-05-31","2017-06-30","2017-07-31","2017-08-31","2017-09-30","2017-10-31","2017-11-30","2017-12-31","2018-01-31","2018-02-28","2018-03-31","2018-04-30","2018-05-31","2018-06-30","2018-07-31","2018-08-31","2018-09-30","2018-10-31","2018-11-30","2018-12-31","2019-01-31","2019-02-28","2019-03-31","2019-04-30","2019-05-31","2019-06-30","2019-07-31","2019-08-31","2019-09-30","2019-10-31","2019-11-30","2019-12-31","2020-01-31","2020-02-29","2020-03-31","2020-04-30","2020-05-31","2020-06-30","2020-07-31","2020-08-31","2020-09-30","2020-10-31","2020-11-30","2020-12-31","2021-01-31","2021-02-28","2021-03-31","2021-04-30","2021-05-31","2021-06-30","2021-07-31","2021-08-31","2021-09-30","2021-10-31","2021-11-30","2021-12-31","2022-01-31","2022-02-28","2022-03-31","2022-04-30","2022-05-31","2022-06-30","2022-07-31","2022-08-31","2022-09-30","2022-10-31","2022-11-30","2022-12-31","2023-01-31","2023-02-28","2023-03-31","2023-04-30","2023-05-31","2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31","2023-11-30","2023-12-31","2024-01-31","2024-02-29","2024-03-31","2024-04-30","2024-05-31","2024-06-30","2024-07-31","2024-08-31","2024-09-30","2024-10-31","2024-11-30","2024-12-31","2025-01-31","2025-02-28","2025-03-31","2025-04-30","2025-05-31","2025-06-30","2025-07-31","2025-08-31","2025-09-30","2025-10-31","2025-11-30","2025-12-31","2026-01-31","2026-02-28","2026-03-31","2026-04-30","2026-05-31","2026-06-30","2026-07-31","2026-08-31","2026-09-30","2026-10-31","2026-11-30"],"levels":{"XUS":[127.947907,132.556452,137.97849,134.730759,131.848222,136.374612,134.335224,138.445053,138.840426,135.568894,136.447973,137.960444,146.560735,148.482315,154.64393,156.738289,163.768337,162.550498,171.398597,166.98317,169.755778,175.198898,182.675541,189.111756,183.538915,190.366179,191.166585,191.882543,196.119544,199.497939,196.021779,204.517174,205.726969,211.08091,220.730556,223.779657,222.304626,235.476092,235.049542,227.956403,235.61042,230.588472,240.632644,231.641046,228.684728,243.837619,246.525918,242.519056,232.535044,229.325036,234.723293,234.467607,244.64686,239.678486,249.561849,251.80199,252.071561,252.447985,268.148594,277.695556,277.586954,285.460901,284.176495,286.892534,288.629168,288.959755,290.318519,291.275027,297.321363,304.728569,310.948839,312.640188,323.812043,315.047503,303.304461,307.732673,318.986835,327.831609,338.130533,350.4952,352.85768,332.488175,334.889497,304.678137,324.291021,335.203567,343.354617,358.556839,340.480072,357.045349,367.069987,365.509709,370.82797,373.453478,388.354019,394.551427,398.537428,375.709302,335.637529,374.7351,394.398796,394.690894,411.306264,435.604991,422.537586,411.427029,446.64347,458.138423,455.409901,467.90371,496.121758,513.972466,516.41043,536.652329,553.13442,566.370736,546.489099,577.337265,583.039556,602.670567,572.565615,556.956151,575.124089,537.823088,531.300296,496.778036,537.250302,522.24234,485.374832,517.702807,532.358398,490.072512,509.524397,508.921664,520.512361,531.62313,540.414367,577.729307,585.685639,584.126185,563.167079,550.433438,586.473125,607.435905,626.228013,662.185467,685.796249,663.142881,691.377633,720.171193,720.244949,715.503658,718.239273,734.751795,789.98175,781.292022,797.859778,785.464228,738.8596,713.655796,745.73311,777.714011,808.016959,816.069355,849.99538,876.674253,876.706997,868.731704,867.782137,859.826747,836.004313,915.455648,960.026949,962.51139,955.350088,975.267827,974.442864,967.064608,945.781897],"EUS":[48.151594,49.726651,51.31139,50.061108,48.475403,50.044259,48.778587,50.545786,50.679564,49.98725,50.666282,51.925337,55.89113,56.452051,59.116001,59.78275,62.663414,62.262794,65.941064,64.294644,65.961057,67.847372,70.232403,72.914039,71.178635,74.380962,74.528919,74.576584,76.100989,78.015351,75.887018,79.372474,78.86555,81.444864,85.099079,86.737664,86.201247,91.400218,91.80453,88.526096,90.992109,88.834966,91.531438,88.706023,87.151872,91.62625,92.580545,90.376336,86.126933,85.853872,88.908598,89.567091,93.140528,90.875227,95.076512,95.96409,96.15817,95.609121,103.07569,105.801445,105.987419,108.160168,107.561399,108.232509,107.971286,108.66087,108.681374,107.636836,110.86171,112.216201,115.33277,115.993719,118.715813,114.598525,112.3882,113.864644,116.90103,120.616155,123.681676,126.675057,126.988464,119.225749,120.982175,109.166375,118.138154,122.616078,124.397818,129.288224,122.042182,128.686808,131.429606,128.753009,132.323114,131.98242,136.957291,138.871618,137.687578,128.458193,107.528318,121.893507,128.276084,127.977139,132.234691,136.496998,134.097339,133.166933,149.022878,153.521235,152.92085,162.170441,174.428151,179.643655,182.752854,185.803144,189.364437,192.756627,187.677302,195.090797,193.363643,203.019746,194.7221,193.431381,197.645402,189.428362,188.583673,174.14189,187.364459,183.263933,170.477441,184.388835,191.541423,178.32133,187.371546,185.48601,181.365112,182.979463,178.09619,192.483169,195.565612,191.91764,184.379234,176.590647,188.232616,199.167582,200.394035,209.538286,219.539401,210.536064,214.868525,215.094972,222.013809,220.879428,222.094921,225.574258,243.591238,231.361559,237.979923,235.907248,227.024673,215.975794,221.490891,227.235853,233.174732,237.034086,240.805018,240.317279,244.453292,243.037106,247.388532,255.858012,246.079051,258.485739,264.341451,273.890569,274.619126,278.589484,265.795481,279.362569,280.926596],"XND":[67.144424,70.942579,75.158444,73.018478,70.669808,72.789165,71.569244,75.687191,74.684379,70.354994,71.334205,71.152388,73.82808,74.1078,76.608733,78.115619,82.589269,81.09375,86.439986,86.473312,89.330001,92.4818,96.978605,100.72272,99.379381,103.668446,100.425466,99.785971,104.147385,107.040988,107.868538,113.69444,115.089466,118.415579,125.997288,125.193252,125.496651,134.946153,133.622806,130.795339,136.472168,132.945868,141.855676,135.494224,134.237561,146.91026,148.890005,146.669029,137.771946,133.8538,137.166437,132.129823,141.484017,134.983986,145.301372,147.967902,151.396315,152.049052,156.446306,160.595167,165.816637,171.251795,173.719546,178.391686,183.871205,178.675811,183.04444,186.910257,186.469643,195.316246,197.205073,197.083342,210.157145,209.440837,198.860742,201.741964,215.738667,222.977231,227.967903,242.232205,241.7408,223.661949,220.588517,201.005849,215.934249,222.659207,232.81052,246.421131,229.378822,241.95857,250.768257,249.130537,250.206901,257.327108,268.755329,275.646702,287.007184,276.030269,261.245871,297.56674,318.67059,333.04893,351.845844,386.443052,366.928226,355.258832,386.878516,401.418057,404.18902,403.50363,416.283748,433.796121,427.809283,462.055746,478.197809,495.54974,473.025442,503.685047,523.019505,522.68641,478.371064,458.020957,477.104422,422.59232,409.918329,380.518309,424.116084,407.746958,373.571575,383.242377,394.035535,350.223752,379.041314,386.960064,417.849692,422.192146,460.881534,491.889755,501.497293,500.884848,481.207222,470.833256,509.404077,532.765907,550.472874,582.438239,591.551474,569.973792,600.428788,643.208588,624.912528,613.32093,618.808406,633.212017,676.873939,689.046381,700.079425,679.192915,625.265258,617.728185,663.068467,699.707429,727.827282,727.171799,770.670234,813.46568,799.23866,786.035582,783.295158,764.524919,744.122558,853.073392,939.701469,950.51199,881.112586,912.638528,945.233746,883.592412,849.296503],"XWR":[49.339407,52.167599,52.590199,51.904315,49.428261,50.208665,50.503478,51.83918,52.969597,51.496091,52.422363,53.611826,56.729636,57.106765,58.512328,59.757913,62.582009,60.225526,63.896005,63.092277,65.668562,66.421114,68.633445,70.352399,67.863145,70.880265,70.841481,70.179439,72.331682,73.024201,71.53292,73.790685,72.846852,73.646955,76.297727,76.579475,76.439272,81.783432,81.747345,79.908219,81.891898,79.58978,83.359304,79.836672,78.007449,81.994517,82.82791,81.459181,77.178752,75.733315,77.54928,77.983804,80.658813,78.157101,81.778007,82.687269,83.010902,82.808508,86.252966,89.367237,90.199653,91.592312,91.999699,93.513261,94.703261,94.589396,95.380663,95.497686,97.573668,99.782003,100.73165,101.638885,104.823215,101.220753,98.487431,100.153131,102.02177,104.411386,106.967121,108.677427,109.574941,103.000287,103.001842,94.905443,100.748192,103.872403,106.059478,110.363083,105.458773,109.950464,112.381565,111.306758,113.16294,114.342299,117.969326,120.01773,119.990021,112.710871,99.993085,109.777726,115.825895,116.873567,120.649726,127.238745,123.938849,120.047374,132.64837,136.360592,135.823193,139.159641,146.356628,150.225745,152.367823,157.301972,161.095423,164.149699,159.133494,166.261753,165.798703,170.383195,162.045059,157.687608,161.441934,151.627821,150.113422,139.827284,149.726084,144.789231,134.386273,142.470232,149.149919,138.900817,145.520332,145.235981,147.870016,151.329899,151.604363,161.354601,163.505594,162.101807,156.849962,152.714963,162.679282,169.124994,173.146219,181.890716,188.43159,182.34184,189.456431,194.519622,195.444035,195.050398,195.163718,197.365598,209.911797,206.685383,212.368767,210.887738,201.125746,197.371292,205.405406,212.944915,218.457349,222.238019,230.733683,236.87742,237.230256,236.92571,238.075572,239.467694,231.040802,249.969376,259.651824,261.831134,260.728469,266.164078,263.508315,261.869619,255.827738]},"proxies":{"XUS":"SPY","EUS":"RSP","XND":"QQQ","XWR":"URTH"},"index":{"XUS":"S&P 500","EUS":"S&P 500 Equal Weight","XND":"Nasdaq-100","XWR":"MSCI World"}};
 const ORDER = Object.keys(ETFS);
-let selected = new Set(ORDER);
+let selected = new Set([...ORDER, 'PF']);
 let chartReady = false;
+let currentRef = TRADING_DATES[0];
+let OPT = {};
 
+// ── Weights ──────────────────────────────────────────────────────────────────
+function getWeights() {
+  const raw = ORDER.map(c => Math.max(0, parseFloat(document.getElementById('w-' + c).value) || 0));
+  const s = raw.reduce((a, b) => a + b, 0);
+  document.getElementById('wsum').textContent = `Sum: ${s.toFixed(0)}%` + (Math.abs(s - 100) > 0.01 ? ' (normalised)' : '');
+  return s > 0 ? raw.map(x => x / s) : ORDER.map(() => 1 / ORDER.length);
+}
+function setWeights(w) {
+  ORDER.forEach((c, i) => document.getElementById('w-' + c).value = Math.round(w[i] * 100));
+  update();
+}
+function setPreset(p) {
+  if (p === 'eq') setWeights(ORDER.map(() => 1 / ORDER.length));
+  else setWeights(OPT[p].w);
+}
+function wLabel(w) { return ORDER.map((c, i) => `${c} ${Math.round(w[i] * 100)}%`).join(' / '); }
+
+// ── Section 1: since listing ─────────────────────────────────────────────────
 function closestTradingDate(ds) {
   let best = null;
   for (const d of TRADING_DATES) { if (d <= ds) best = d; else break; }
   return best || TRADING_DATES[0];
 }
-
+function priceOnOrBefore(e, d) {
+  let best = null;
+  for (const k of Object.keys(e.prices).sort()) { if (k <= d) best = e.prices[k]; else break; }
+  return best;
+}
 function basePrice(e, refDate) {
-  // First available price on/after refDate.
   const ds = Object.keys(e.prices).filter(d => d >= refDate).sort();
   return ds.length ? [ds[0], e.prices[ds[0]]] : [null, null];
 }
-
-function buildTraces(refDate) {
-  return ORDER.map(code => {
+function portfolioSeries(refDate, w) {
+  // Buy-and-hold: value(t) = sum_i w_i * P_i(t) / P_i(base); forward-fill gaps.
+  const ds = TRADING_DATES.filter(d => d >= refDate);
+  const bases = ORDER.map(c => priceOnOrBefore(ETFS[c], ds[0]) || basePrice(ETFS[c], ds[0])[1]);
+  return [ds, ds.map(d => ORDER.reduce((acc, c, i) => {
+    const p = priceOnOrBefore(ETFS[c], d);
+    return acc + w[i] * (p && bases[i] ? p / bases[i] : 1);
+  }, 0))];
+}
+function buildTraces(refDate, w) {
+  const tr = ORDER.map(code => {
     const e = ETFS[code];
     const [bd, bp] = basePrice(e, refDate);
     if (!bp) return null;
@@ -3698,14 +3792,21 @@ function buildTraces(refDate) {
       type: 'scatter', mode: 'lines', name: `${code} - ${e.name}`,
       x: ds, y: ds.map(d => +((e.prices[d] / bp - 1) * 100).toFixed(3)),
       customdata: ds.map(d => e.prices[d]),
-      line: { color: e.color, width: 2 },
-      visible: selected.has(code),
+      line: { color: e.color, width: 2 }, visible: selected.has(code),
       hovertemplate: `${code}: %{y:+.2f}% (S$%{customdata:.2f})<extra></extra>`,
     };
   }).filter(Boolean);
+  const [pd, pv] = portfolioSeries(refDate, w);
+  tr.push({
+    type: 'scatter', mode: 'lines', name: 'Portfolio',
+    x: pd, y: pv.map(v => +((v - 1) * 100).toFixed(3)),
+    line: { color: '#000', width: 3, dash: 'dot' }, visible: selected.has('PF'),
+    hovertemplate: 'Portfolio: %{y:+.2f}%<extra></extra>',
+  });
+  return tr;
 }
-
-function buildTable(refDate) {
+function pctCell(r) { return `<td class="${r >= 0 ? 'pos' : 'neg'}">${r >= 0 ? '+' : ''}${r.toFixed(2)}%</td>`; }
+function buildTable(refDate, w) {
   let h = '<tr><th>Code</th><th>Fund</th><th>Base date</th><th>Base S$</th><th>Last date</th><th>Last S$</th><th>Return</th></tr>';
   for (const code of ORDER) {
     const e = ETFS[code];
@@ -3713,51 +3814,166 @@ function buildTable(refDate) {
     if (!bp) continue;
     const ds = Object.keys(e.prices).sort();
     const ld = ds[ds.length - 1], lp = e.prices[ld];
-    const r = (lp / bp - 1) * 100;
-    h += `<tr><td><b style="color:${e.color}">${code}</b></td><td>${e.name}</td><td>${bd}</td><td>${bp.toFixed(3)}</td>` +
-         `<td>${ld}</td><td>${lp.toFixed(3)}</td><td class="${r >= 0 ? 'pos' : 'neg'}">${r >= 0 ? '+' : ''}${r.toFixed(2)}%</td></tr>`;
+    h += `<tr><td><b style="color:${e.color}">${code}</b></td><td style="text-align:left">${e.name}</td><td>${bd}</td><td>${bp.toFixed(3)}</td>` +
+         `<td>${ld}</td><td>${lp.toFixed(3)}</td>${pctCell((lp / bp - 1) * 100)}</tr>`;
   }
+  const [pd, pv] = portfolioSeries(refDate, w);
+  h += `<tr><td><b>Portfolio</b></td><td style="text-align:left">${wLabel(w)}</td><td>${pd[0]}</td><td>&ndash;</td>` +
+       `<td>${pd[pd.length - 1]}</td><td>&ndash;</td>${pctCell((pv[pv.length - 1] - 1) * 100)}</tr>`;
   document.getElementById('summary').innerHTML = h;
 }
-
 const layout = {
-  height: 650,
-  xaxis: {
-    title: 'Date', rangeslider: { visible: true },
+  height: 600,
+  xaxis: { title: 'Date', rangeslider: { visible: true },
     rangeselector: { buttons: [
       { count: 1, label: '1m', step: 'month', stepmode: 'backward' },
       { count: 3, label: '3m', step: 'month', stepmode: 'backward' },
       { count: 6, label: '6m', step: 'month', stepmode: 'backward' },
       { count: 1, label: '1y', step: 'year', stepmode: 'backward' },
-      { step: 'all', label: 'All' },
-    ] },
-  },
+      { step: 'all', label: 'All' } ] } },
   yaxis: { title: '% return vs base date', ticksuffix: '%', zeroline: true, zerolinecolor: '#888', zerolinewidth: 1.5 },
   hovermode: 'x unified', template: 'plotly_white',
-  legend: { orientation: 'h', y: 1.08 },
-  margin: { b: 60, t: 80 },
+  legend: { orientation: 'h', y: 1.12 }, margin: { b: 60, t: 90 },
 };
 const cfg = { displayModeBar: true, responsive: true };
-
-function render(sel) {
-  const actual = closestTradingDate(sel);
-  document.getElementById('ref-note').textContent =
-    actual !== sel ? `Using ${actual} (last trading day on/before selected date)` : '';
-  layout.title = `% Return — Base: ${actual} = 0%`;
-  const tr = buildTraces(actual);
+function renderListing() {
+  const w = getWeights();
+  layout.title = `% Return — Base: ${currentRef} = 0%`;
+  const tr = buildTraces(currentRef, w);
   if (!chartReady) { Plotly.newPlot('chart', tr, layout, cfg); chartReady = true; }
   else Plotly.react('chart', tr, layout, cfg);
-  buildTable(actual);
+  buildTable(currentRef, w);
 }
-
+function render(sel) {
+  currentRef = closestTradingDate(sel);
+  document.getElementById('ref-note').textContent =
+    currentRef !== sel ? `Using ${currentRef} (last trading day on/before selected date)` : '';
+  renderListing();
+}
 function toggleEtf(code) {
   selected.has(code) ? selected.delete(code) : selected.add(code);
   document.getElementById('btn-' + code).classList.toggle('active', selected.has(code));
-  if (chartReady) Plotly.restyle('chart', { visible: ORDER.map(c => selected.has(c)) });
+  if (chartReady) Plotly.restyle('chart', { visible: [...ORDER, 'PF'].map(c => selected.has(c)) });
 }
 
+// ── Section 2: long-run stats & optimiser ────────────────────────────────────
+function window_() {
+  const n = parseInt(document.getElementById('lookback').value);
+  const L = HIST.dates.length;
+  const start = n > 0 ? Math.max(0, L - 1 - n) : 0;   // n monthly returns need n+1 levels
+  const dates = HIST.dates.slice(start);
+  const rets = ORDER.map(c => {
+    const lv = HIST.levels[c].slice(start);
+    return lv.slice(1).map((v, i) => v / lv[i] - 1);
+  });
+  return { dates, rets };
+}
+const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
+function cov(a, b) { const ma = mean(a), mb = mean(b); return a.reduce((s, x, i) => s + (x - ma) * (b[i] - mb), 0) / (a.length - 1); }
+function pfRets(rets, w) { return rets[0].map((_, t) => rets.reduce((s, r, i) => s + w[i] * r[t], 0)); }
+function stats(r, rf) {
+  const n = r.length;
+  let v = 1, peak = 1, mdd = 0;
+  for (const x of r) { v *= 1 + x; peak = Math.max(peak, v); mdd = Math.min(mdd, v / peak - 1); }
+  const cagr = Math.pow(v, 12 / n) - 1;
+  const annMean = mean(r) * 12;
+  const vol = Math.sqrt(cov(r, r) * 12);
+  const sharpe = (annMean - rf) / vol;
+  const down = r.map(x => Math.min(0, x - rf / 12));
+  const dd = Math.sqrt(down.reduce((s, x) => s + x * x, 0) / n * 12);
+  return { cagr, vol, sharpe, sortino: (annMean - rf) / dd, mdd, total: v - 1 };
+}
+function* grid(k, step, left) {
+  if (k === 1) { yield [left]; return; }
+  for (let x = 0; x <= left + 1e-9; x += step) for (const rest of grid(k - 1, step, left - x)) yield [x, ...rest];
+}
+function optimise(rets, rf) {
+  const n = rets.length;
+  const mu = rets.map(r => mean(r) * 12);
+  const C = rets.map(a => rets.map(b => cov(a, b) * 12));
+  const pts = [];
+  let best = null, minv = null;
+  for (const w0 of grid(n, 5, 100)) {
+    const w = w0.map(x => Math.round(x) / 100);
+    const m = w.reduce((s, x, i) => s + x * mu[i], 0);
+    let v = 0;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) v += w[i] * w[j] * C[i][j];
+    const sd = Math.sqrt(v), sh = (m - rf) / sd;
+    pts.push({ w, m, sd, sh });
+    if (!best || sh > best.sh) best = { w, m, sd, sh };
+    if (!minv || sd < minv.sd) minv = { w, m, sd, sh };
+  }
+  return { pts, maxsharpe: best, minvar: minv, mu, C };
+}
+function pc(x, d = 1) { return (x * 100).toFixed(d) + '%'; }
+function renderLongRun() {
+  const rf = (parseFloat(document.getElementById('rf').value) || 0) / 100;
+  const { dates, rets } = window_();
+  OPT = optimise(rets, rf);
+  const w = getWeights();
+  const rows = [
+    ...ORDER.map((c, i) => ({ label: `<b style="color:${ETFS[c].color}">${c}</b> (${HIST.proxies[c]})`, r: rets[i], color: ETFS[c].color })),
+    { label: '<b>Your portfolio</b> ' + wLabel(w), r: pfRets(rets, w), color: '#000' },
+    { label: '<b>Equal weight</b>', r: pfRets(rets, ORDER.map(() => 1 / ORDER.length)), color: '#6c757d' },
+    { label: '<b>Max Sharpe</b> ' + wLabel(OPT.maxsharpe.w), r: pfRets(rets, OPT.maxsharpe.w), color: '#6f42c1' },
+    { label: '<b>Min Variance</b> ' + wLabel(OPT.minvar.w), r: pfRets(rets, OPT.minvar.w), color: '#20c997' },
+  ];
+  let h = `<tr><th>Series (${dates[0]} to ${dates[dates.length - 1]}, ${rets[0].length} months)</th><th>Total</th><th>CAGR</th><th>Volatility</th><th>Sharpe</th><th>Sortino</th><th>Max drawdown</th></tr>`;
+  for (const row of rows) {
+    const s = stats(row.r, rf);
+    h += `<tr><td>${row.label}</td><td>${pc(s.total, 0)}</td><td>${pc(s.cagr)}</td><td>${pc(s.vol)}</td><td>${s.sharpe.toFixed(2)}</td><td>${s.sortino.toFixed(2)}</td><td class="neg">${pc(s.mdd)}</td></tr>`;
+  }
+  document.getElementById('stats').innerHTML = h;
+
+  // Growth chart
+  const gtr = rows.map(row => {
+    let v = 1; const y = [1, ...row.r.map(x => (v *= 1 + x))];
+    return { type: 'scatter', mode: 'lines', x: dates, y, name: row.label.replace(/<[^>]+>/g, ''),
+      line: { color: row.color, width: row.color === '#000' ? 3 : 1.6, dash: row.color === '#000' ? 'dot' : 'solid' },
+      hovertemplate: '%{y:.2f}<extra></extra>' };
+  });
+  Plotly.react('growth', gtr, { height: 480, template: 'plotly_white', hovermode: 'x unified',
+    yaxis: { type: 'log', title: 'S$ (start = 1)' }, legend: { orientation: 'h', y: -0.15 }, margin: { t: 20 } }, cfg);
+
+  // Frontier
+  const P = OPT.pts;
+  const ftr = [
+    { type: 'scatter', mode: 'markers', x: P.map(p => p.sd * 100), y: P.map(p => p.m * 100),
+      marker: { size: 5, color: P.map(p => p.sh), colorscale: 'Viridis', colorbar: { title: 'Sharpe' } },
+      text: P.map(p => wLabel(p.w)), name: 'Mixes',
+      hovertemplate: '%{text}<br>Vol %{x:.1f}% · Return %{y:.1f}%<extra></extra>' },
+    ...ORDER.map((c, i) => ({ type: 'scatter', mode: 'markers+text', x: [Math.sqrt(OPT.C[i][i]) * 100], y: [OPT.mu[i] * 100],
+      text: [c], textposition: 'top center', marker: { size: 12, color: ETFS[c].color }, name: c,
+      hovertemplate: c + ': vol %{x:.1f}% · return %{y:.1f}%<extra></extra>' })),
+    { type: 'scatter', mode: 'markers+text', x: [OPT.maxsharpe.sd * 100], y: [OPT.maxsharpe.m * 100], text: ['Max Sharpe'],
+      textposition: 'bottom center', marker: { size: 16, symbol: 'star', color: '#6f42c1' }, name: 'Max Sharpe', hoverinfo: 'skip' },
+    { type: 'scatter', mode: 'markers+text', x: [OPT.minvar.sd * 100], y: [OPT.minvar.m * 100], text: ['Min Var'],
+      textposition: 'bottom center', marker: { size: 16, symbol: 'diamond', color: '#20c997' }, name: 'Min Variance', hoverinfo: 'skip' },
+  ];
+  const pr = rows[ORDER.length];
+  const ps = stats(pr.r, rf);
+  ftr.push({ type: 'scatter', mode: 'markers+text', x: [ps.vol * 100], y: [mean(pr.r) * 1200], text: ['You'],
+    textposition: 'top center', marker: { size: 14, symbol: 'x', color: '#000' }, name: 'Your portfolio', hoverinfo: 'skip' });
+  Plotly.react('frontier', ftr, { height: 520, template: 'plotly_white', showlegend: false,
+    xaxis: { title: 'Annualised volatility (%)' }, yaxis: { title: 'Annualised mean return (%)' }, margin: { t: 20 } }, cfg);
+
+  // Correlation
+  let ch = '<tr><th></th>' + ORDER.map(c => `<th>${c}</th>`).join('') + '</tr>';
+  ORDER.forEach((a, i) => {
+    ch += `<tr><td><b style="color:${ETFS[a].color}">${a}</b></td>` + ORDER.map((b, j) =>
+      `<td>${(OPT.C[i][j] / Math.sqrt(OPT.C[i][i] * OPT.C[j][j])).toFixed(2)}</td>`).join('') + '</tr>';
+  });
+  document.getElementById('corr').innerHTML = ch;
+}
+
+function update() { renderListing(); renderLongRun(); }
+
 document.getElementById('ref-input').addEventListener('change', function () { render(this.value); });
+ORDER.forEach(c => document.getElementById('w-' + c).addEventListener('input', update));
+document.getElementById('lookback').addEventListener('change', renderLongRun);
+document.getElementById('rf').addEventListener('input', renderLongRun);
 render('2026-10-13');
+renderLongRun();
 </script>
 </body>
 </html>
