@@ -288,6 +288,23 @@ def _build_html(etfs, dates, hist, plotly_js):
   <span class="ref-note">Each month, on the last trading day on or before the 15th, the whole amount buys the one fund with the worst return since the previous buy date. Compared against investing the same amount on the same dates into fixed mixes. Period follows the Lookback above. No fees, no FX spread, no tax.</span>
 </div>
 <div class="tbl-wrap"><table id="dca"></table></div>
+<div class="sub" id="dca-timing"></div>
+<details class="sub" open style="margin:8px 0 14px">
+  <summary><b>How to read the two &ldquo;mix, fixed&rdquo; rows</b></summary>
+  <p style="margin:6px 0">Each monthly rule differs from a plain fixed mix in two ways at once: <b>timing</b> (which fund gets the money in a given month) and <b>overall mix</b> (what share of all the money ends up in each fund over the whole period). The two &ldquo;mix, fixed&rdquo; rows separate these.</p>
+  <ol style="padding-left:22px;margin:4px 0">
+    <li>Run the rule (biggest winner, or biggest loser) as usual.</li>
+    <li>Count how often it bought each fund, e.g. the winner rule buying XND in about half of all months.</li>
+    <li>Turn those counts into fixed weights, and invest every month&rsquo;s amount split by those weights, on the same dates, with no ranking and no switching.</li>
+  </ol>
+  <p style="margin:6px 0">The rule and its fixed mix end up with the same overall mix; the only difference is the monthly pick. So:</p>
+  <ul style="padding-left:22px;margin:4px 0">
+    <li><b>Rule beats its fixed mix:</b> picking the winner (or loser) each month added value.</li>
+    <li><b>Rule level with or behind its fixed mix:</b> the monthly pick added nothing; the result came from the mix alone. The &ldquo;Timing effect&rdquo; line above shows this gap.</li>
+  </ul>
+  <p style="margin:6px 0">Everything is recalculated in your browser when you change the Lookback or the &ldquo;Rank funds by&rdquo; setting, so you can check whether the conclusion holds across periods. Changing the amount only scales the values.</p>
+  <p style="margin:6px 0"><b>Caveat:</b> the fixed weights are only known after the fact (they come from counting what the rule bought). A fixed-mix row is a yardstick for timing, not a strategy you could have followed from the start.</p>
+</details>
 <div id="dca-chart" class="chart"></div>
 <div class="tbl-wrap"><table id="dca-picks"></table></div>
 
@@ -591,7 +608,20 @@ function renderDca(startDate, rf) {{
     ...ORDER.map((c, j) => ({{ name: `100% ${{c}}`, color: ETFS[c].color, f: () => oneHot(j), thin: true }})),
   ];
   const res = strategies.map(s => ({{ ...s, ...simulate(idx, rankGap, s.f) }}));
-  const base = res[1];
+  // Fixed mix with the same overall fund weights the rule ended up buying:
+  // separates the rule's timing from its overall mix.
+  const avgMix = r => ORDER.map((_, j) => r.picks.reduce((t, p) => t + p.w[j], 0) / r.picks.length);
+  const mixRow = (rule, name, color) => {{
+    const w = avgMix(rule);
+    return {{ name: name + ' ' + ORDER.map((c, j) => `${{c}} ${{Math.round(100 * w[j])}}%`).join(', '), color, dash: true,
+             ...simulate(idx, rankGap, () => w) }};
+  }};
+  const loserRule = res[0], winnerRule = res[4];
+  const loserMix = mixRow(loserRule, 'Loser rule’s mix, fixed:', '#555');
+  const winnerMix = mixRow(winnerRule, 'Winner rule’s mix, fixed:', '#f5a35c');
+  res.splice(5, 0, winnerMix);
+  res.splice(1, 0, loserMix);
+  const base = res.find(s => s.name.startsWith('Max Sharpe'));
   let h = `<tr><th>Strategy (${{res[0].picks.length}} monthly buys, ${{res[0].picks[0].d}} to ${{res[0].curve[res[0].curve.length - 1][0]}})</th><th>Invested</th><th>Final value</th><th>Profit</th><th>Annual return (IRR)</th><th>vs Max Sharpe</th></tr>`;
   for (const s of res) {{
     const diff = s.final / base.final - 1;
@@ -600,9 +630,16 @@ function renderDca(startDate, rf) {{
          `<td>${{pc(s.irr, 2)}}</td>${{s === base ? '<td>&ndash;</td>' : pctCell(diff * 100)}}</tr>`;
   }}
   document.getElementById('dca').innerHTML = h;
+  const timing = (rule, mix) => {{
+    const d = rule.final - mix.final, pp = 100 * (rule.irr - mix.irr);
+    return `${{d >= 0 ? '+' : '&minus;'}}S$${{Math.abs(Math.round(d)).toLocaleString()}} (${{pp >= 0 ? '+' : '&minus;'}}${{Math.abs(pp).toFixed(2)}} pp a year)`;
+  }};
+  document.getElementById('dca-timing').innerHTML =
+    `<b>Timing effect</b> (rule minus its own fixed mix): winner rule ${{timing(winnerRule, winnerMix)}}; loser rule ${{timing(loserRule, loserMix)}}. ` +
+    `Positive = the monthly pick added value; near zero or negative = the result came from the overall mix, not the timing.`;
 
   const tr = res.map(s => ({{ type: 'scatter', mode: 'lines', name: s.name, x: s.curve.map(c => c[0]), y: s.curve.map(c => c[1]),
-    line: {{ color: s.color, width: s.thin ? 1 : (s.color === '#000' ? 3 : 2), dash: s.thin ? 'dot' : 'solid' }},
+    line: {{ color: s.color, width: s.thin ? 1 : (s.color === '#000' ? 3 : 2), dash: s.thin ? 'dot' : (s.dash ? 'dash' : 'solid') }},
     hovertemplate: 'S$%{{y:,.0f}}<extra></extra>' }}));
   tr.push({{ type: 'scatter', mode: 'lines', name: 'Amount invested', x: res[0].curve.map(c => c[0]), y: res[0].curve.map(c => c[2]),
     line: {{ color: '#adb5bd', width: 1.5, dash: 'dash' }}, hovertemplate: 'S$%{{y:,.0f}}<extra></extra>' }});
